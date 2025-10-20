@@ -1,0 +1,171 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function role()     { return signedIn() ? request.auth.token.role : null; }
+    function tHid()     { return signedIn() ? request.auth.token.householdId : null; }
+    function tComm()    { return signedIn() ? request.auth.token.community  : null; }
+
+    // ✅ ตรวจว่าเป็น hid ที่ใช้ได้ก่อน
+    function validHid(hid) {
+      return hid is string && hid.size() > 0;
+    }
+
+    // ใช้ exists() จะปลอดภัยกว่า และกัน hid ไม่ valid
+    function hhExists(hid) {
+      return validHid(hid)
+             && exists(/databases/$(database)/documents/households/$(hid));
+    }
+
+    function hhComm(hid) {
+      return hhExists(hid)
+             ? get(/databases/$(database)/documents/households/$(hid)).data.community
+             : null;
+    }
+
+    function isAdmin() { return signedIn() && role() == 'admin'; }
+    function isOwner(hid) { return signedIn() && tHid() == hid; }
+
+    function commEqual(a, b) {
+      return a == b || (a in ['pm4','ผังเมือง4'] && b in ['pm4','ผังเมือง4']);
+    }
+
+    function sameCommunityWithHouse(hid) {
+      return isAdmin() || (signedIn() && hhExists(hid) && commEqual(hhComm(hid), tComm()));
+    }
+
+    // partial update ok
+    function immutableOwner() {
+      let sameComm = !('community'  in request.resource.data)
+                     || request.resource.data.community   == resource.data.community;
+      let sameHid  = !('householdId' in request.resource.data)
+                     || request.resource.data.householdId == resource.data.householdId;
+      return sameComm && sameHid;
+    }
+
+    /* users/households เหมือนเดิม (ไม่แก้) */
+
+    match /users/{uid} {
+      allow read   : if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create, update : if signedIn() && request.auth.uid == uid;
+    }
+
+    match /households/{hid} {
+      allow read   : if isAdmin()
+                  || isOwner(hid)
+                  || (hhExists(hid) && commEqual(hhComm(hid), tComm()))
+                  || (signedIn() && resource != null && resource.data.createdBy == request.auth.uid);
+      allow create : if signedIn() && request.resource.data.createdBy == request.auth.uid;
+      allow update, delete : if isAdmin() || isOwner(hid);
+    }
+
+    match /members/{mid} {
+      allow read: if isAdmin()
+               || (resource != null && isOwner(resource.data.householdId))
+               || (resource != null && sameCommunityWithHouse(resource.data.householdId));
+
+      allow create: if isAdmin()
+                 || (
+                      signedIn()
+                      && request.resource.data.householdId == tHid()
+                      && hhExists(request.resource.data.householdId)
+                      && commEqual(hhComm(request.resource.data.householdId), tComm())
+                      && commEqual(request.resource.data.community, tComm())
+                    );
+
+      allow update: if isAdmin()
+                 || (
+                      resource != null
+                      && isOwner(resource.data.householdId)
+                      && immutableOwner()
+                    );
+
+      allow delete: if isAdmin();
+    }
+
+    /* ✅ กลุ่มที่เด้ง error – เพิ่ม validHid() ครอบก่อนใช้ hhExists()/hhComm() */
+
+    match /followups/{id} {
+      allow read   : if isAdmin()
+                  || (resource != null
+                      && validHid(resource.data.householdId)
+                      && hhExists(resource.data.householdId)
+                      && commEqual(hhComm(resource.data.householdId), tComm()));
+      allow create : if isAdmin();
+      allow delete : if isAdmin();
+      allow update : if isAdmin()
+                  || (resource != null && immutableOwner()
+                      && request.resource.data.status == resource.data.status);
+    }
+
+    match /impacts/{id} {
+      allow read   : if isAdmin()
+                  || (resource != null
+                      && validHid(resource.data.householdId)
+                      && hhExists(resource.data.householdId)
+                      && commEqual(hhComm(resource.data.householdId), tComm()));
+      allow create : if isAdmin();
+      allow delete : if isAdmin();
+      allow update : if isAdmin()
+                  || (resource != null && immutableOwner()
+                      && request.resource.data.status == resource.data.status);
+    }
+
+    match /assistances/{id} {
+      allow read   : if isAdmin()
+                  || (resource != null
+                      && validHid(resource.data.householdId)
+                      && hhExists(resource.data.householdId)
+                      && commEqual(hhComm(resource.data.householdId), tComm()));
+      allow create : if isAdmin();
+      allow update : if isAdmin();
+      allow delete : if isAdmin();
+    }
+
+    match /activities/{id} {
+      allow read   : if isAdmin()
+                  || (resource != null
+                      && validHid(resource.data.householdId)
+                      && hhExists(resource.data.householdId)
+                      && commEqual(hhComm(resource.data.householdId), tComm()));
+      allow create : if isAdmin();
+    }
+
+    match /agencies/{id} {
+      allow read   : if true;
+      allow create, update, delete : if isAdmin();
+    }
+    match /announcements/{id} {
+      allow read   : if true;
+      allow create, update, delete : if isAdmin();
+    }
+
+    match /messages/{id} {
+      allow read   : if isAdmin()
+                  || (resource != null
+                      && validHid(resource.data.householdId)
+                      && hhExists(resource.data.householdId)
+                      && commEqual(hhComm(resource.data.householdId), tComm()));
+      allow create : if signedIn();
+      allow update : if isAdmin();
+      allow delete : if isAdmin();
+    }
+
+    match /inboxMessages/{id} {
+      allow read   : if isAdmin()
+                  || (resource != null
+                      && validHid(resource.data.householdId)
+                      && hhExists(resource.data.householdId)
+                      && commEqual(hhComm(resource.data.householdId), tComm()));
+      allow create : if isAdmin();
+      allow update : if isAdmin();
+      allow delete : if isAdmin();
+    }
+
+    match /configs/{id} {
+      allow read  : if true;
+      allow write : if isAdmin();
+    }
+  }
+}

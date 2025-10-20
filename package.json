@@ -1,0 +1,12 @@
+{
+  "name": "community-system",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "set-claims:auto": "node scripts/set-claims-auto.mjs",
+    "set-claims": "node scripts/set-claims.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.5.0"
+  }
+}
